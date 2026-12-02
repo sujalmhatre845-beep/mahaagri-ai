@@ -557,7 +557,7 @@ if st.sidebar.button(t["heat_dry"]):
 st.sidebar.markdown("---")
 st.sidebar.subheader("📲 Mobile Alerts (ntfy)")
 wp_enabled = st.sidebar.toggle("Mobile Alerts ON/OFF", value=True)
-ntfy_topic = st.sidebar.text_input("ntfy Topic Name", value="mahaagri_sujal")
+ntfy_topic = st.sidebar.text_input("ntfy Topic Name", value="mahaagri_MVEMS")
 
 def send_whatsapp_alert(message_text):
     if wp_enabled and ntfy_topic:
