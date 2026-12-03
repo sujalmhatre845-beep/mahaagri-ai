@@ -9,6 +9,15 @@ import io
 import base64
 import requests
 
+@st.cache_resource
+def get_shared_state():
+    return {
+        "pump_on": False,
+        "moisture": 18.0
+    }
+
+shared = get_shared_state()
+
 # Page Configuration
 st.set_page_config(
     page_title="महाकृषी AI एजंट | MahaAgri AI Agent",
@@ -409,8 +418,9 @@ if "vwc_history" not in st.session_state:
 if "weather_anim" not in st.session_state:
     st.session_state.weather_anim = None
 
-if "pump_on" not in st.session_state:
-    st.session_state.pump_on = False
+if st.button("Pump ON / OFF"):
+    shared["pump_on"] = not shared["pump_on"]
+    st.rerun()
 
 if "esp_status" not in st.session_state:
     st.session_state.esp_status = "🧪 Demo Mode Active"
@@ -1055,47 +1065,53 @@ with col_main2:
 
 # Tabs for All Core Parameters
 st.markdown("---")
-tab1, tab2, tab3, tab4, tab5 = st.tabs(t["tabs"])
+@st.fragment(run_every=2)
+def live_dashboard():
+    # Shared memory se latest value uthao
+    vwc_val = shared["vwc_val"]
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(t["tabs"])
 
-with tab1:
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Volumetric Water Content", f"{vwc_val}%")
-    c2.metric("Soil Temperature", f"{reg_info['soil_temp']} °C")
-    c3.metric("Soil pH (अम्लता)", f"{reg_info['ph']}")
-    c4.metric("Electrical Conductivity", f"{reg_info['ec']} dS/m")
+    with tab1:
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Volumetric Water Content", f"{vwc_val}%")
+        c2.metric("Soil Temperature", f"{reg_info['soil_temp']} °C")
+        c3.metric("Soil pH (अम्लता)", f"{reg_info['ph']}")
+        c4.metric("Electrical Conductivity", f"{reg_info['ec']} dS/m")
 
-    n1, n2, n3 = st.columns(3)
-    n1.metric("Nitrogen (नत्र - N)", f"{reg_info['npk']['N']} kg/ha")
-    n2.metric("Phosphorus (स्फुरद - P)", f"{reg_info['npk']['P']} kg/ha")
-    n3.metric("Potassium (पालाश - K)", f"{reg_info['npk']['K']} kg/ha")
+        n1, n2, n3 = st.columns(3)
+        n1.metric("Nitrogen (नत्र - N)", f"{reg_info['npk']['N']} kg/ha")
+        n2.metric("Phosphorus (स्फुरद - P)", f"{reg_info['npk']['P']} kg/ha")
+        n3.metric("Potassium (पालाश - K)", f"{reg_info['npk']['K']} kg/ha")
 
-with tab2:
-    w1, w2, w3, w4 = st.columns(4)
-    w1.metric("Evapotranspiration", "4.2 mm/day")
-    w2.metric("Water Use Efficiency", "88% (High)")
-    w3.metric("Water pH & TDS", "7.1 pH / 280 ppm")
-    w4.metric("Precipitation / Runoff", "0.0 mm")
+    with tab2:
+        w1, w2, w3, w4 = st.columns(4)
+        w1.metric("Evapotranspiration", "4.2 mm/day")
+        w2.metric("Water Use Efficiency", "88% (High)")
+        w3.metric("Water pH & TDS", "7.1 pH / 280 ppm")
+        w4.metric("Precipitation / Runoff", "0.0 mm")
 
-with tab3:
-    m1, m2, m3, m4, m5 = st.columns(5)
-    m1.metric("Ambient Temp", f"{reg_info['ambient_temp']} °C")
-    m2.metric("Relative Humidity", f"{reg_info['rh']}%")
-    m3.metric("Vapor Pressure Deficit", f"{reg_info['vpd']} kPa")
-    m4.metric("Growing Degree Days", f"{reg_info['gdd']}")
-    m5.metric("Solar Radiation", f"{reg_info['solar']} MJ/m²")
+    with tab3:
+        m1, m2, m3, m4, m5 = st.columns(5)
+        m1.metric("Ambient Temp", f"{reg_info['ambient_temp']} °C")
+        m2.metric("Relative Humidity", f"{reg_info['rh']}%")
+        m3.metric("Vapor Pressure Deficit", f"{reg_info['vpd']} kPa")
+        m4.metric("Growing Degree Days", f"{reg_info['gdd']}")
+        m5.metric("Solar Radiation", f"{reg_info['solar']} MJ/m²")
 
-with tab4:
-    cr1, cr2, cr3, cr4 = st.columns(4)
-    cr1.metric("NDVI (फसल हरियाली)", f"{reg_info['ndvi']}")
-    cr2.metric("NDWI (पत्ती का पानी)", f"{reg_info['ndwi']}")
-    cr3.metric("Leaf Area Index", f"{reg_info['lai']}")
-    cr4.metric("Pest & Disease Risk", "Low (सुरक्षित)")
+    with tab4:
+        cr1, cr2, cr3, cr4 = st.columns(4)
+        cr1.metric("NDVI (फसल हरियाली)", f"{reg_info['ndvi']}")
+        cr2.metric("NDWI (पत्ती का पानी)", f"{reg_info['ndwi']}")
+        cr3.metric("Leaf Area Index", f"{reg_info['lai']}")
+        cr4.metric("Pest & Disease Risk", "Low (सुरक्षित)")
 
-with tab5:
-    b1, b2, b3 = st.columns(3)
-    b1.metric("Earthworm Density", "14 / sq.m (सक्रिय)")
-    b2.metric("Soil Microbial Activity", "Medium-High")
-    b3.metric("Bio-Input Log", "Jeevamrit (जिवामृत) applied 4d ago")
+    with tab5:
+        b1, b2, b3 = st.columns(3)
+        b1.metric("Earthworm Density", "14 / sq.m (सक्रिय)")
+        b2.metric("Soil Microbial Activity", "Medium-High")
+        b3.metric("Bio-Input Log", "Jeevamrit (जिवामृत) applied 4d ago")
+
+live_dashboard()
 
 # Timeline History
 if st.session_state.history:
