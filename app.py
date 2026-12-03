@@ -13,9 +13,9 @@ import requests
 def get_shared_state():
     return {
         "pump_on": False,
-        "moisture": 18.0
+        "moisture": 18.0,
+        "vwc_val": 18.0
     }
-
 shared = get_shared_state()
 
 # Page Configuration
@@ -526,9 +526,9 @@ auto_pump = st.sidebar.toggle(f"💧 Auto-Irrigation ({int(min_vwc)}% ON / {int(
 
 # Agar Auto OFF ho to Manual Pump switch dikhao
 if not auto_pump:
-    manual_state = st.sidebar.toggle("🚰 Manual Pump ON/OFF", value=st.session_state.pump_on)
-    if manual_state != st.session_state.pump_on:
-        st.session_state.pump_on = manual_state
+    manual_state = st.sidebar.toggle("🚰 Manual Pump ON/OFF", value=shared["pump_on"])
+    if manual_state != shared["pump_on"]:
+        shared["pump_on"] = manual_state
         if sensor_mode == "📡 Live ESP32 Sensor":
             try:
                 cmd = "on" if manual_state else "off"
@@ -599,7 +599,7 @@ writer.writerow(["MahaAgri AI Agent - Smart Farm Report"])
 writer.writerow(["Date & Time", datetime.now().strftime("%d-%m-%Y %I:%M:%S %p")])
 writer.writerow(["Region / District", st.session_state.selected_region])
 writer.writerow(["Current Soil Moisture (VWC %)", f"{st.session_state.vwc}%"])
-writer.writerow(["Relay Pump Status", "ON" if st.session_state.pump_on else "OFF"])
+writer.writerow(["Relay Pump Status", "ON" if shared["pump_on"] else "OFF"])
 writer.writerow([])
 
 # Moisture History Table
@@ -637,7 +637,7 @@ st.markdown(f"""
 # Auto-Relay Control Function (ESP32 ko signal bhejne ke liye)
 # Auto-Relay Control + Automatic Mobile Alert
 def send_pump_signal(turn_on):
-    st.session_state.pump_on = turn_on
+    shared["pump_on"] = turn_on
     if sensor_mode == "📡 Live ESP32 Sensor":
         try:
             cmd = "on" if turn_on else "off"
@@ -651,9 +651,9 @@ def send_pump_signal(turn_on):
         send_whatsapp_alert(f"✅ MahaAgri Update!\nपीक: {selected_crop}\nओलावा: {st.session_state.vwc}% (पूर्ण)\n⚪ पंप बंद केला आहे (PUMP OFF).")
 # Auto-Irrigation Logic: # Auto-Irrigation Logic (Crop-Wise Smart Thresholds)
 if auto_pump:
-    if st.session_state.vwc < min_vwc and not st.session_state.pump_on:
+    if st.session_state.vwc < min_vwc and not shared["pump_on"]:
         send_pump_signal(True)
-    elif st.session_state.vwc >= max_vwc and st.session_state.pump_on:
+    elif st.session_state.vwc >= max_vwc and shared["pump_on"]:
         send_pump_signal(False)
 
 # Live Polling Fragment (Sirf Live ESP32 Mode mein har 3 second par chalega)
@@ -682,7 +682,7 @@ def live_hardware_status_bar():
     mode_tag = "Auto" if auto_pump else "Manual"
     pump_badge = (
         f"🟢 PUMP ON ({mode_tag} - पाणी चालू)"
-        if st.session_state.pump_on
+        if shared["pump_on"]
         else f"⚪ PUMP OFF ({mode_tag} - बंद)"
     )
 
