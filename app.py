@@ -1133,6 +1133,9 @@ if not api_key:
 else:
     import io
     import re
+    import os
+    import json
+    import uuid
     try:
         from gtts import gTTS
         TTS_AVAILABLE = True
@@ -1140,28 +1143,149 @@ else:
         TTS_AVAILABLE = False
 
     client = genai.Client(api_key=api_key)
+    CHAT_DB_FILE = "chat_history.json"
 
-    if "chat_messages" not in st.session_state:
-        st.session_state.chat_messages = []
+    # --- CUSTOM CHATBOT CSS ---
+    st.markdown("""
+    <style>
+    div[data-testid="stChatMessage"] {
+        border-radius: 14px;
+        padding: 12px 16px;
+        margin-bottom: 10px;
+        border: 1px solid rgba(76, 175, 80, 0.25);
+        background-color: rgba(20, 35, 25, 0.45);
+    }
+    div[data-testid="stChatMessage"]:has(div[data-testid="chatAvatarIcon-user"]) {
+        background-color: rgba(35, 55, 45, 0.65);
+        border: 1px solid rgba(129, 199, 132, 0.35);
+    }
+    </style>
+    """, unsafe_allow_html=True)
+
+    def load_chats():
+        if os.path.exists(CHAT_DB_FILE):
+            try:
+                with open(CHAT_DB_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict) and data:
+                        return data
+            except Exception:
+                pass
+        first_id = str(uuid.uuid4())[:8]
+        return {first_id: {"title": "New Chat", "messages": []}}
+
+    def save_chats(chats_dict):
+        try:
+            clean_data = {}
+            for cid, cdata in chats_dict.items():
+                clean_msgs = [
+                    {"role": m["role"], "content": m["content"]}
+                    for m in cdata.get("messages", [])
+                ]
+                clean_data[cid] = {
+                    "title": cdata.get("title", "New Chat"),
+                    "messages": clean_msgs
+                }
+            with open(CHAT_DB_FILE, "w", encoding="utf-8") as f:
+                json.dump(clean_data, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+
+    if "all_chats" not in st.session_state:
+        st.session_state.all_chats = load_chats()
+    if "current_chat_id" not in st.session_state or st.session_state.current_chat_id not in st.session_state.all_chats:
+        st.session_state.current_chat_id = list(st.session_state.all_chats.keys())[-1]
     if "last_audio_bytes" not in st.session_state:
         st.session_state.last_audio_bytes = None
+    if "last_image_bytes" not in st.session_state:
+        st.session_state.last_image_bytes = None
     if "autoplay_msg_id" not in st.session_state:
         st.session_state.autoplay_msg_id = None
 
-    # Purane messages aur unke voice replies dikhao
-    for idx, msg in enumerate(st.session_state.chat_messages):
-        with st.chat_message(msg["role"]):
-            st.markdown(msg["content"])
-            if msg.get("audio"):
-                should_autoplay = (idx == st.session_state.autoplay_msg_id)
-                st.audio(msg["audio"], format="audio/mp3", autoplay=should_autoplay)
-                if should_autoplay:
-                    st.session_state.autoplay_msg_id = None
+    # --- SIDEBAR: GEMINI-STYLE CHAT HISTORY ---
+    with st.sidebar:
+        st.markdown("---")
+        st.subheader("💬 Chat History")
+        if st.button("➕ New Chat", use_container_width=True):
+            new_id = str(uuid.uuid4())[:8]
+            st.session_state.all_chats[new_id] = {"title": "New Chat", "messages": []}
+            st.session_state.current_chat_id = new_id
+            save_chats(st.session_state.all_chats)
+            st.rerun()
 
-    # Mic (Voice Input) + Text Input dono ek saath
-    audio_value = st.audio_input("🎤 Bol kar puchein (Marathi / Hindi / English)")
+        for cid, cdata in reversed(list(st.session_state.all_chats.items())):
+            col_chat, col_del = st.columns([5, 1])
+            is_active = (cid == st.session_state.current_chat_id)
+            label = f"🟢 {cdata['title']}" if is_active else f"💬 {cdata['title']}"
+            with col_chat:
+                if st.button(label, key=f"open_{cid}", use_container_width=True):
+                    st.session_state.current_chat_id = cid
+                    st.rerun()
+            with col_del:
+                if st.button("🗑️", key=f"del_{cid}"):
+                    del st.session_state.all_chats[cid]
+                    if not st.session_state.all_chats:
+                        new_id = str(uuid.uuid4())[:8]
+                        st.session_state.all_chats[new_id] = {"title": "New Chat", "messages": []}
+                        st.session_state.current_chat_id = new_id
+                    elif st.session_state.current_chat_id == cid:
+                        st.session_state.current_chat_id = list(st.session_state.all_chats.keys())[-1]
+                    save_chats(st.session_state.all_chats)
+                    st.rerun()
+
+    current_chat = st.session_state.all_chats[st.session_state.current_chat_id]
+    current_messages = current_chat["messages"]
+
+    # --- QUICK ACTION CHIPS (ONE-CLICK DEMO BUTTONS) ---
+    q1, q2, q3, q4 = st.columns(4)
+    quick_prompt = None
+    if q1.button("🌱 Fasal ka Haal", use_container_width=True):
+        quick_prompt = "Mere kheti aur fasal ka abhi ka live haal batao — kya sahi hai aur kya karna chahiye?"
+    if q2.button("💧 Pump ON Karo", use_container_width=True):
+        quick_prompt = "Water pump abhi ON kar do."
+    if q3.button("🛑 Pump OFF Karo", use_container_width=True):
+        quick_prompt = "Water pump abhi OFF kar do."
+    if q4.button("📡 Live Moisture", use_container_width=True):
+        quick_prompt = "ESP32 sensor se abhi ka live soil moisture detect karke batao."
+
+    # --- SCROLLABLE CHAT WINDOW ---
+    chat_box = st.container(height=450, border=True)
+    with chat_box:
+        if not current_messages:
+            st.info(
+                f"👋 **Namaste!** Main **MahaAgri AI** hoon.\n\n"
+                f"Abhi **{region}** mein **{selected_crop}** selected hai (Moisture: **{st.session_state.get('vwc', 0)}%**). "
+                f"Upar ke quick buttons dabao, mic se bolo, ya patte ki photo scan karo!"
+            )
+        for idx, msg in enumerate(current_messages):
+            avatar = "👨‍🌾" if msg["role"] == "user" else "🤖"
+            with st.chat_message(msg["role"], avatar=avatar):
+                st.markdown(msg["content"])
+                if msg.get("image"):
+                    st.image(msg["image"], width=220)
+                if msg.get("audio"):
+                    should_autoplay = (idx == st.session_state.autoplay_msg_id)
+                    st.audio(msg["audio"], format="audio/mp3", autoplay=should_autoplay)
+                    if should_autoplay:
+                        st.session_state.autoplay_msg_id = None
+
+    # --- MIC + LEAF PHOTO SCANNER + TEXT INPUT ---
+    col_mic, col_scan = st.columns([3, 1.5])
+    with col_mic:
+        audio_value = st.audio_input("🎤 Bol kar puchein (Marathi / Hindi / English)")
+    with col_scan:
+        st.write("")
+        with st.popover("📸 Leaf Disease Scan", use_container_width=True):
+            scan_mode = st.radio("Photo source:", ["Upload Photo", "Use Camera"], horizontal=True)
+            uploaded_img = (
+                st.file_uploader("Patte ki photo upload karein", type=["jpg", "jpeg", "png"])
+                if scan_mode == "Upload Photo"
+                else st.camera_input("Patte ki photo khinchein")
+            )
+
     text_prompt = st.chat_input("Ya yahan type karein (Kheti, fasal, moisture, pump control)...")
 
+    # Check Naya Audio ya Nayi Image
     user_audio = None
     if audio_value is not None:
         audio_bytes = audio_value.getvalue()
@@ -1169,25 +1293,52 @@ else:
             st.session_state.last_audio_bytes = audio_bytes
             user_audio = audio_bytes
 
-    if text_prompt or user_audio:
-        if user_audio:
-            st.session_state.chat_messages.append({"role": "user", "content": "🎤 *(Voice Message bheja gaya)*"})
-            with st.chat_message("user"):
-                st.audio(user_audio, format="audio/wav")
+    user_image = None
+    user_image_mime = "image/jpeg"
+    if uploaded_img is not None:
+        img_bytes = uploaded_img.getvalue()
+        if img_bytes != st.session_state.last_image_bytes:
+            st.session_state.last_image_bytes = img_bytes
+            user_image = img_bytes
+            user_image_mime = getattr(uploaded_img, "type", "image/jpeg") or "image/jpeg"
+
+    active_prompt = quick_prompt or text_prompt
+
+    if active_prompt or user_audio or user_image:
+        # Auto-title set karo
+        if current_chat["title"] == "New Chat":
+            if user_image:
+                current_chat["title"] = f"📸 Leaf Scan ({selected_crop[:10]})"
+            elif user_audio:
+                current_chat["title"] = f"🎤 Voice ({selected_crop[:12]})"
+            else:
+                current_chat["title"] = active_prompt[:24] + ("..." if len(active_prompt) > 24 else "")
+
+        if user_image:
+            current_messages.append({
+                "role": "user",
+                "content": "📸 *(Patte ki photo scan karne ke liye bheji gayi)*",
+                "image": user_image
+            })
+        elif user_audio:
+            current_messages.append({"role": "user", "content": "🎤 *(Voice Message bheja gaya)*"})
         else:
-            st.session_state.chat_messages.append({"role": "user", "content": text_prompt})
-            with st.chat_message("user"):
-                st.markdown(text_prompt)
+            current_messages.append({"role": "user", "content": active_prompt})
 
-        with st.chat_message("assistant"):
-            with st.spinner("Sun kar soch raha hun..." if user_audio else "Soch raha hun..."):
-                pump_status = "ON" if shared.get("pump_on", False) else "OFF"
-                current_vwc = st.session_state.get("vwc", 0)
-                esp_status = st.session_state.get("esp_status", "Unknown")
-                crop_info = CROP_THRESHOLDS.get(selected_crop, {})
-                region_info = REGION_DATA.get(region, {})
+        with chat_box:
+            with st.chat_message("assistant", avatar="🤖"):
+                spinner_text = (
+                    "Patte ki bimari scan kar raha hun..." if user_image
+                    else ("Sun kar soch raha hun..." if user_audio else "Soch raha hun...")
+                )
+                with st.spinner(spinner_text):
+                    pump_status = "ON" if shared.get("pump_on", False) else "OFF"
+                    current_vwc = st.session_state.get("vwc", 0)
+                    esp_status = st.session_state.get("esp_status", "Unknown")
+                    crop_info = CROP_THRESHOLDS.get(selected_crop, {})
+                    region_info = REGION_DATA.get(region, {})
 
-                system_prompt = f"""
+                    system_prompt = f"""
 Tum MahaAgri AI ke smart farming AI Agent ho. Tum is dashboard se direct connected ho.
 User se dobara zila, fasal, ya moisture mat pucho — neeche diya gaya LIVE DATA use karke seedha, practical aur exact jawaab do.
 
@@ -1204,104 +1355,110 @@ User se dobara zila, fasal, ya moisture mat pucho — neeche diya gaya LIVE DATA
 ---------------------------
 
 RULES:
-1. User jis bhasha (Marathi, Hindi, Hinglish, ya English) mein bole ya likhe, usi bhasha mein short (2-4 lines) aur clear jawaab do taaki voice mein sunne mein aasaan lage.
-2. Agar voice message aaya hai, to use dhyan se suno aur seedha kisan ke sawal ka jawaab do.
-3. Agar user apni kheti ka haal puche, to upar ke LIVE DATA (region, crop, moisture %, pump status) ke hisaab se batao ki abhi kya sahi hai aur kya karna chahiye.
+1. User jis bhasha (Marathi, Hindi, Hinglish, ya English) mein bole ya likhe, usi bhasha mein short (2-5 lines) aur clear jawaab do taaki voice mein sunne mein aasaan lage.
+2. Agar patte (leaf) ki photo aayi hai, to bimari/keeda identify karo, uska kaaran batao, aur 1 desi (organic) + 1 dawai (chemical) upaay batao.
+3. Agar user apni kheti ka haal puche, to LIVE DATA (region, crop, moisture %, pump status) ke hisaab se batao ki abhi kya sahi hai aur kya karna chahiye.
 4. ACTION COMMANDS (sirf tabhi lagao jab user pump chalane, band karne, ya live moisture detect/check karne bole):
    - Pump ON karne bole -> jawaab ke end mein likho: [ACTION:PUMP_ON]
    - Pump OFF karne bole -> jawaab ke end mein likho: [ACTION:PUMP_OFF]
    - Live sensor se moisture detect/refresh karne bole -> jawaab ke end mein likho: [ACTION:DETECT_MOISTURE]
-5. LANGUAGE TAG (har jawaab ke bilkul end mein zaroor likho taaki sahi aawaz mein bol sakein):
+5. LANGUAGE TAG (har jawaab ke bilkul end mein zaroor likho):
    - Marathi jawaab ho to: [LANG:mr]
    - Hindi ya Hinglish jawaab ho to: [LANG:hi]
    - English jawaab ho to: [LANG:en]
 """
-                recent_chat = "\n".join(
-                    f"{m['role']}: {m['content']}" for m in st.session_state.chat_messages[-6:]
-                )
-
-                if user_audio:
-                    api_contents = [
-                        f"Recent chat context:\n{recent_chat}",
-                        types.Part.from_bytes(data=user_audio, mime_type="audio/wav"),
-                        "Kisan ka ye voice message dhyan se suno aur unki hi bhasha mein short jawaab do. Zaroorat ho to ACTION command aur end mein LANG tag lagao."
-                    ]
-                else:
-                    api_contents = recent_chat
-
-                response = client.models.generate_content(
-                    model="gemini-3.5-flash-lite",
-                    contents=api_contents,
-                    config=types.GenerateContentConfig(
-                        system_instruction=system_prompt
+                    recent_chat = "\n".join(
+                        f"{m['role']}: {m['content']}" for m in current_messages[-6:]
                     )
-                )
-                reply = response.text or ""
 
-                # Voice ke liye language detect karo
-                tts_lang = "hi"
-                if "[LANG:mr]" in reply:
-                    tts_lang = "mr"
-                    reply = reply.replace("[LANG:mr]", "").strip()
-                elif "[LANG:hi]" in reply:
+                    if user_image:
+                        api_contents = [
+                            types.Part.from_bytes(data=user_image, mime_type=user_image_mime),
+                            f"Ye {selected_crop} fasal ke patte ki photo hai. Isme koi bimari, fungal infection, ya keeda hai kya? {selected_lang} bhasha mein short aur practical ilaj batao aur end mein LANG tag lagao."
+                        ]
+                    elif user_audio:
+                        api_contents = [
+                            f"Recent chat context:\n{recent_chat}",
+                            types.Part.from_bytes(data=user_audio, mime_type="audio/wav"),
+                            "Kisan ka ye voice message dhyan se suno aur unki hi bhasha mein short jawaab do. Zaroorat ho to ACTION command aur end mein LANG tag lagao."
+                        ]
+                    else:
+                        api_contents = recent_chat
+
+                    response = client.models.generate_content(
+                        model="gemini-3.5-flash-lite",
+                        contents=api_contents,
+                        config=types.GenerateContentConfig(
+                            system_instruction=system_prompt
+                        )
+                    )
+                    reply = response.text or ""
+
+                    # Language detect karo TTS ke liye
                     tts_lang = "hi"
-                    reply = reply.replace("[LANG:hi]", "").strip()
-                elif "[LANG:en]" in reply:
-                    tts_lang = "en"
-                    reply = reply.replace("[LANG:en]", "").strip()
-                elif "मराठी" in selected_lang:
-                    tts_lang = "mr"
-                elif "English" in selected_lang:
-                    tts_lang = "en"
+                    if "[LANG:mr]" in reply:
+                        tts_lang = "mr"
+                        reply = reply.replace("[LANG:mr]", "").strip()
+                    elif "[LANG:hi]" in reply:
+                        tts_lang = "hi"
+                        reply = reply.replace("[LANG:hi]", "").strip()
+                    elif "[LANG:en]" in reply:
+                        tts_lang = "en"
+                        reply = reply.replace("[LANG:en]", "").strip()
+                    elif "मराठी" in selected_lang:
+                        tts_lang = "mr"
+                    elif "English" in selected_lang:
+                        tts_lang = "en"
 
-                # AI Action Execution (Pump ON / OFF / Live Detect)
-                if "[ACTION:PUMP_ON]" in reply:
-                    reply = reply.replace("[ACTION:PUMP_ON]", "").strip()
-                    send_pump_signal(True)
-                    reply += "\n\n✅ **Action Done:** Water Pump **ON** kar diya gaya hai."
+                    # AI Action Execution
+                    if "[ACTION:PUMP_ON]" in reply:
+                        reply = reply.replace("[ACTION:PUMP_ON]", "").strip()
+                        send_pump_signal(True)
+                        reply += "\n\n✅ **Action Done:** Water Pump **ON** kar diya gaya hai."
 
-                elif "[ACTION:PUMP_OFF]" in reply:
-                    reply = reply.replace("[ACTION:PUMP_OFF]", "").strip()
-                    send_pump_signal(False)
-                    reply += "\n\n🛑 **Action Done:** Water Pump **OFF** kar diya gaya hai."
+                    elif "[ACTION:PUMP_OFF]" in reply:
+                        reply = reply.replace("[ACTION:PUMP_OFF]", "").strip()
+                        send_pump_signal(False)
+                        reply += "\n\n🛑 **Action Done:** Water Pump **OFF** kar diya gaya hai."
 
-                elif "[ACTION:DETECT_MOISTURE]" in reply:
-                    reply = reply.replace("[ACTION:DETECT_MOISTURE]", "").strip()
-                    try:
-                        res = requests.get(f"{esp_base_url}/data", timeout=2)
-                        if res.status_code == 200:
-                            data = res.json()
-                            live_vwc = max(0.0, min(100.0, round(float(data.get("vwc", current_vwc)), 2)))
-                            st.session_state.vwc = live_vwc
-                            st.session_state.vwc_history.append(live_vwc)
-                            st.session_state.esp_status = f"🟢 ESP32 Connected | Last Sync: {datetime.now().strftime('%I:%M:%S %p')}"
-                            reply += f"\n\n📡 **Live ESP32 Reading:** Current Soil Moisture **{live_vwc}%** detect hua hai."
-                        else:
-                            reply += f"\n\n⚠️ ESP32 se valid response nahi mila. Current dashboard moisture **{current_vwc}%** hai."
-                    except Exception:
-                        reply += f"\n\n⚠️ ESP32 abhi offline/simulation mode mein hai. Current dashboard moisture **{current_vwc}%** hai."
+                    elif "[ACTION:DETECT_MOISTURE]" in reply:
+                        reply = reply.replace("[ACTION:DETECT_MOISTURE]", "").strip()
+                        try:
+                            res = requests.get(f"{esp_base_url}/data", timeout=2)
+                            if res.status_code == 200:
+                                data = res.json()
+                                live_vwc = max(0.0, min(100.0, round(float(data.get("vwc", current_vwc)), 2)))
+                                st.session_state.vwc = live_vwc
+                                st.session_state.vwc_history.append(live_vwc)
+                                st.session_state.esp_status = f"🟢 ESP32 Connected | Last Sync: {datetime.now().strftime('%I:%M:%S %p')}"
+                                reply += f"\n\n📡 **Live ESP32 Reading:** Current Soil Moisture **{live_vwc}%** detect hua hai."
+                            else:
+                                reply += f"\n\n⚠️ ESP32 se valid response nahi mila. Current dashboard moisture **{current_vwc}%** hai."
+                        except Exception:
+                            reply += f"\n\n⚠️ ESP32 abhi offline/simulation mode mein hai. Current dashboard moisture **{current_vwc}%** hai."
 
-                # Text ko Voice (MP3) mein convert karo
-                reply_audio = None
-                if TTS_AVAILABLE and reply.strip():
-                    try:
-                        clean_text = re.sub(r"[^a-zA-Z0-9\u0900-\u097F\s.,?!%।-]", " ", reply)
-                        clean_text = re.sub(r"\s+", " ", clean_text).strip()
-                        if clean_text:
-                            tts_kwargs = {"text": clean_text, "lang": tts_lang, "slow": False}
-                            if tts_lang == "en":
-                                tts_kwargs["tld"] = "co.in"
-                            mp3_fp = io.BytesIO()
-                            gTTS(**tts_kwargs).write_to_fp(mp3_fp)
-                            mp3_fp.seek(0)
-                            reply_audio = mp3_fp.read()
-                    except Exception:
-                        reply_audio = None
+                    # Text ko Voice (MP3) mein convert karo
+                    reply_audio = None
+                    if TTS_AVAILABLE and reply.strip():
+                        try:
+                            clean_text = re.sub(r"[^a-zA-Z0-9\u0900-\u097F\s.,?!%।-]", " ", reply)
+                            clean_text = re.sub(r"\s+", " ", clean_text).strip()
+                            if clean_text:
+                                tts_kwargs = {"text": clean_text, "lang": tts_lang, "slow": False}
+                                if tts_lang == "en":
+                                    tts_kwargs["tld"] = "co.in"
+                                mp3_fp = io.BytesIO()
+                                gTTS(**tts_kwargs).write_to_fp(mp3_fp)
+                                mp3_fp.seek(0)
+                                reply_audio = mp3_fp.read()
+                        except Exception:
+                            reply_audio = None
 
-                st.session_state.chat_messages.append({
-                    "role": "assistant",
-                    "content": reply,
-                    "audio": reply_audio
-                })
-                st.session_state.autoplay_msg_id = len(st.session_state.chat_messages) - 1
-                st.rerun()
+                    current_messages.append({
+                        "role": "assistant",
+                        "content": reply,
+                        "audio": reply_audio
+                    })
+                    save_chats(st.session_state.all_chats)
+                    st.session_state.autoplay_msg_id = len(current_messages) - 1
+                    st.rerun()
