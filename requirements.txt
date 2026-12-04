@@ -5,3 +5,4 @@ requests
 gTTS 
 
 google-genai
+gTTS
