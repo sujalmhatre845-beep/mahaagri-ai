@@ -8,6 +8,8 @@ from gtts import gTTS
 import io
 import base64
 import requests
+from google import genai
+from google.genai import types
 
 @st.cache_resource
 def get_shared_state():
@@ -1119,3 +1121,48 @@ if st.session_state.history:
     st.subheader(t["history"])
     df_hist = pd.DataFrame(st.session_state.history)
     st.dataframe(df_hist, use_container_width=True)
+
+st.markdown("---")
+st.subheader("🤖 MahaAgri AI Krishi Sahayak (Chatbot)")
+
+# API Key load karo (Streamlit Cloud Secrets se)
+api_key = st.secrets.get("GEMINI_API_KEY", "")
+
+if not api_key:
+    st.warning("Chatbot chalane ke liye Streamlit Secrets mein GEMINI_API_KEY add karein.")
+else:
+    client = genai.Client(api_key=api_key)
+
+    if "chat_messages" not in st.session_state:
+        st.session_state.chat_messages = []
+
+    # Purane messages dikhao
+    for msg in st.session_state.chat_messages:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+
+    # Naya sawal puchne ka box
+    if prompt := st.chat_input("Kheti, fasal, ya moisture ke baare mein kuch bhi puchein..."):
+        st.session_state.chat_messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
+
+        with st.chat_message("assistant"):
+            with st.spinner("Soch raha hun..."):
+                system_prompt = (
+                    "Tum MahaAgri AI ke smart farming assistant ho. "
+                    "Kisanon ko Maharashtra aur India ki kheti, fasal, soil moisture, "
+                    "irrigation, khaad aur keede-bimari ke baare mein seedha, practical "
+                    "aur aasaan bhasha mein jawaab do. User jis bhasha (Marathi, Hindi, "
+                    "ya English) mein puche, usi bhasha mein jawaab do."
+                )
+                response = client.models.generate_content(
+                   model="gemini-3.5-flash-lite",
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=system_prompt
+                    )
+                )
+                reply = response.text
+                st.markdown(reply)
+                st.session_state.chat_messages.append({"role": "assistant", "content": reply})
